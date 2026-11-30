@@ -185,7 +185,8 @@ def send_subscription_confirmation(store, number, row, message):
         return respond(200, message + " · 飞书确认处理中", confirmation="pending")
 
     card, text = format_notice(row.get("name") or "快递提醒", row.get("company") or "", number,
-                               "subscribed", "快递100已确认订阅，有新轨迹时会发到这里。", [])
+                               "subscribed", "快递100已确认订阅，有新轨迹时会发到这里。", [],
+                               kind=row.get("kind") or "")
     event_id = hashlib.sha256(f"subscription\n{number}\n{row['attempt']}".encode()).hexdigest()
     condition = ("confirmation_retry_at", deadline)
     try:
@@ -299,7 +300,7 @@ def merge_tracks(stored, incoming):
     return merged
 
 
-def format_notice(note, carrier, number, status, reason, tracks, sent_at=None):
+def format_notice(note, carrier, number, status, reason, tracks, sent_at=None, kind=""):
     label, color = {
         "subscribed": ("订阅成功", "green"),
         "shutdown": ("已签收", "green"),
@@ -319,6 +320,9 @@ def format_notice(note, carrier, number, status, reason, tracks, sent_at=None):
                          "content": f"**{markdown_text(note)}**"})
     if carrier_name:
         elements.append({"tag": "markdown", "content": f"快递公司  {markdown_text(carrier_name)}"})
+    kind_label = KINDS.get((kind or "").strip().lower(), "")
+    if kind_label:
+        elements.append({"tag": "markdown", "content": f"类型  {kind_label}"})
     elements.append({"tag": "markdown", "content": f"单号  `{number}`"})
     if status != "subscribed":
         block = []
@@ -343,6 +347,8 @@ def format_notice(note, carrier, number, status, reason, tracks, sent_at=None):
     text_blocks = [" · ".join(filter(None, (label, note)))]
     if carrier_name:
         text_blocks.append(f"快递公司 {carrier_name}")
+    if kind_label:
+        text_blocks.append(f"类型 {kind_label}")
     text_blocks.append(f"单号 {number}")
     if reason:
         text_blocks.append(reason)
@@ -506,7 +512,8 @@ def callback(store, data, number):
         if store.get(number).get("notification_paused"):
             store.update(number, {"handled_event": event_id, "delivery_until": 0}, ("delivery_lock", lock))
             return respond(200, "成功")
-        card, message = format_notice(note, carrier, number, status, reason, tracks)
+        card, message = format_notice(note, carrier, number, status, reason, tracks,
+                                     kind=row.get("kind") or "")
         notify_with_log(store, number, status, event_id, card, message)
     except Exception:
         store.update(number, {"delivery_until": 0}, ("delivery_lock", lock))
