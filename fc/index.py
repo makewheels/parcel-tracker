@@ -322,7 +322,7 @@ def format_notice(note, carrier, number, status, reason, tracks, sent_at=None, k
         elements.append({"tag": "markdown", "content": f"快递公司  {markdown_text(carrier_name)}"})
     kind_label = KINDS.get((kind or "").strip().lower(), "")
     if kind_label:
-        elements.append({"tag": "markdown", "content": f"类型  {kind_label}"})
+        elements.append({"tag": "markdown", "content": f"类型  **{markdown_text(kind_label)}**"})
     elements.append({"tag": "markdown", "content": f"单号  `{number}`"})
     if status != "subscribed":
         block = []
