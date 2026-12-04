@@ -300,14 +300,75 @@ def merge_tracks(stored, incoming):
     return merged
 
 
+def _clean_detail(detail):
+    """去掉电话与客服提示，只留可读的物流描述。"""
+    text = str(detail or "")
+    text = re.sub(r"【[^】]*(?:电话|热线|致电|客服)[^】]*】", "", text)
+    text = re.sub(r"[（(][^）)]*(?:电话|热线|致电)[^）)]*[）)]", "", text)
+    text = re.sub(r"\d{3,}-?\d{6,}|\d{11}", "", text)
+    return re.sub(r"\s+", "", text)
+
+
+_PLACES = (
+    "转运中心", "分拨中心", "集散中心", "中转场", "航空部", "营业点", "网点",
+    "驿站", "喵站", "丰巢", "快递柜", "代收点", "服务站", "派件", "派送",
+)
+_DONE_WORDS = ("已签收", "妥投", "已送达", "签收人", "已代收", "代收点存放", "已取出")
+
+
+def where_is(detail):
+    """从最新一条轨迹里抽「到哪了」：优先具体场所，其次城市，最后状态词。
+
+    抽不到就退化成轨迹原文前 12 个字——宁可长一点，也不要显示成空白。
+    """
+    text = _clean_detail(detail)
+    if not text:
+        return ""
+    city = ""
+    match = re.match(r"\[([\u4e00-\u9fa5]{2,6})\]", str(detail or ""))
+    if match:
+        city = re.sub(r"(市|省|区|县)$", "", match.group(1))
+    for match in re.finditer(r"【([^】]{2,20})】", text):
+        segment = match.group(1)
+        if not any(place in segment for place in _PLACES) or re.search(r"\d{6,}", segment):
+            continue
+        if len(segment) > 8:  # 「丰巢-新海北里社区北门丰巢柜」这种长名字只留场所词
+            segment = next(place for place in _PLACES if place in segment)
+            if segment == "丰巢":
+                segment = "丰巢柜"
+        return f"{city}·{segment}" if city else segment
+    for place in _PLACES:
+        if place in text:
+            # 「丰巢-新海北里社区北门丰巢柜」这类噪音，只保留场所词本身
+            return f"{city}·{place}" if city and place not in city else f"{city}{place}" if city else place
+    if any(word in text for word in _DONE_WORDS):
+        return "已签收"
+    for status in ("派送中", "已揽收", "运输中", "待揽收", "退回"):
+        if status in text:
+            return status
+    if city:
+        return city
+    return text[:12]
+
+
+def notice_title(note, status, tracks, reason=""):
+    """卡片标题：名称前 5 个字 + 到哪了（失败时退回状态词）。"""
+    name = re.sub(r"[·\s、,，-]+$", "", " ".join(str(note or "").split())[:5])
+    label = {"subscribed": "已订阅", "shutdown": "已签收", "abort": "跟踪中止"}.get(status, "")
+    if not label:
+        source = tracks[0][1] if tracks else reason
+        label = where_is(source) or "有更新"
+    return f"{name} · {label}" if name else label
+
+
 def format_notice(note, carrier, number, status, reason, tracks, sent_at=None, kind=""):
     label, color = {
         "subscribed": ("订阅成功", "green"),
         "shutdown": ("已签收", "green"),
         "abort": ("跟踪中止", "orange"),
     }.get(status, ("最新动态", "blue"))
-    # 标题只放状态；正文是名字（突出显示）、快递公司（知道才显示）、单号；底部只留发送时间。
-    title = label
+    # 标题＝名称前 5 字 + 到哪了；正文是名字（突出显示）、快递公司、单号；底部只留发送时间。
+    title = notice_title(note, status, tracks, reason)
     code = (carrier or "").strip().lower()
     carrier_name = CARRIERS.get(ALIASES.get(code, code), carrier or "")
     if sent_at is None:
@@ -344,7 +405,7 @@ def format_notice(note, carrier, number, status, reason, tracks, sent_at=None, k
         },
         "body": {"elements": elements},
     }
-    text_blocks = [" · ".join(filter(None, (label, note)))]
+    text_blocks = [title]
     if carrier_name:
         text_blocks.append(f"快递公司 {carrier_name}")
     if kind_label:
